@@ -1,0 +1,447 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>App Proxy</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --fg: #1d2129; --muted: #6b7280; --line: #e5e7eb;
+    --accent: #2563eb; --ok: #16a34a; --bad: #dc2626; --warn: #d97706; --code: #f3f4f6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111318; --card: #1b1e25; --fg: #e5e7eb; --muted: #9ca3af; --line: #2d323c;
+      --accent: #60a5fa; --ok: #4ade80; --bad: #f87171; --warn: #fbbf24; --code: #14161b;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+         padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  header { padding: 16px 16px 8px; }
+  header h1 { margin: 0; font-size: 20px; }
+  header .sub { color: var(--muted); font-size: 12px; }
+  nav { display: flex; gap: 4px; padding: 0 12px; position: sticky; top: 0; background: var(--bg); z-index: 5; border-bottom: 1px solid var(--line); }
+  nav button { flex: 1; border: 0; background: none; color: var(--muted); padding: 10px 4px; font-size: 14px; border-bottom: 2px solid transparent; }
+  nav button.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+  main { padding: 12px 16px 40px; }
+  section { display: none; }
+  section.active { display: block; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+  .card h2 { margin: 0 0 10px; font-size: 15px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .kv { display: grid; grid-template-columns: 110px 1fr; gap: 6px 10px; font-size: 13px; }
+  .kv div:nth-child(odd) { color: var(--muted); }
+  .kv div { word-break: break-all; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: middle; background: var(--muted); }
+  .dot.on { background: var(--ok); } .dot.off { background: var(--bad); }
+  button.btn { border: 1px solid var(--line); background: var(--card); color: var(--fg); border-radius: 8px; padding: 8px 14px; font-size: 14px; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: var(--bad); }
+  button:disabled { opacity: .5; }
+  input[type=text], input[type=number], input[type=password], textarea, select {
+    width: 100%; background: var(--code); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 14px; }
+  textarea { font: 12px/1.45 ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; min-height: 360px; resize: vertical; white-space: pre; }
+  label.chk { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+  .field { margin-bottom: 10px; }
+  .field > span { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .applist { max-height: 55vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+  .app { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  .app:last-child { border-bottom: 0; }
+  .app .name { flex: 1; word-break: break-all; font-size: 13px; }
+  .app .uid { color: var(--muted); font-size: 12px; }
+  .tag { display: inline-block; background: var(--code); border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; margin: 2px; font-size: 12px; }
+  pre.out { background: var(--code); border: 1px solid var(--line); border-radius: 8px; padding: 10px; font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace;
+            white-space: pre-wrap; word-break: break-all; max-height: 60vh; overflow: auto; margin: 8px 0 0; }
+  .msg { font-size: 13px; margin-top: 8px; white-space: pre-wrap; word-break: break-all; }
+  .msg.ok { color: var(--ok); } .msg.err { color: var(--bad); } .msg.warn { color: var(--warn); }
+  .muted { color: var(--muted); font-size: 12px; }
+  #noksu { display: none; background: var(--bad); color: #fff; padding: 10px 16px; }
+</style>
+</head>
+<body>
+<div id="noksu">未检测到 KernelSU WebUI 环境（window.ksu 不存在），无法执行命令。</div>
+<header>
+  <h1>App Proxy</h1>
+  <div class="sub">按应用透明代理 · iptables + sing-box · 无需 VPN</div>
+</header>
+<nav>
+  <button data-tab="status" class="active">状态</button>
+  <button data-tab="apps">应用</button>
+  <button data-tab="config">配置</button>
+  <button data-tab="logs">日志</button>
+</nav>
+<main>
+  <!-- 状态 -->
+  <section id="tab-status" class="active">
+    <div class="card">
+      <h2><span id="st-dot" class="dot"></span><span id="st-title">读取中…</span></h2>
+      <div class="kv" id="st-kv"></div>
+      <div class="row" style="margin-top:12px">
+        <button class="btn primary" id="btn-start">启动</button>
+        <button class="btn" id="btn-restart">重启</button>
+        <button class="btn danger" id="btn-stop">停止</button>
+        <button class="btn" id="btn-refresh">刷新</button>
+      </div>
+      <div class="msg" id="st-msg"></div>
+    </div>
+    <div class="card">
+      <h2>iptables 规则</h2>
+      <button class="btn" id="btn-rules">查看</button>
+      <pre class="out" id="rules-out" style="display:none"></pre>
+    </div>
+  </section>
+
+  <!-- 应用 -->
+  <section id="tab-apps">
+    <div class="card">
+      <h2>已选应用</h2>
+      <div id="sel-tags" class="muted">无</div>
+    </div>
+    <div class="card">
+      <h2>选择目标应用</h2>
+      <div class="field"><input type="text" id="app-search" placeholder="搜索包名…"></div>
+      <label class="chk"><input type="checkbox" id="app-user-only" checked> 只显示用户安装的应用</label>
+      <label class="chk"><input type="checkbox" id="app-sel-only"> 只显示已选</label>
+      <div class="applist" id="app-list"><div class="app muted">加载中…</div></div>
+      <div class="field" style="margin-top:10px">
+        <span>手动添加（包名，或 uid:12345），空格分隔</span>
+        <input type="text" id="app-manual" placeholder="com.example.app uid:10234">
+      </div>
+    </div>
+    <div class="card">
+      <h2>选项</h2>
+      <div class="field"><span>sing-box redirect 入站端口（config.json 里必须一致）</span><input type="number" id="opt-port" min="1" max="65535"></div>
+      <label class="chk"><input type="checkbox" id="opt-lan"> 内网 / 本地地址直连，不走代理</label>
+      <label class="chk"><input type="checkbox" id="opt-quic"> 拦截 UDP 443（QUIC），迫使应用回退到 TCP</label>
+      <label class="chk"><input type="checkbox" id="opt-ipv6"> 拦截目标应用的 IPv6，防止流量绕过代理</label>
+      <div class="row" style="margin-top:10px">
+        <button class="btn primary" id="btn-save-apps">保存（运行中则自动重启）</button>
+      </div>
+      <div class="msg" id="apps-msg"></div>
+    </div>
+  </section>
+
+  <!-- 配置 -->
+  <section id="tab-config">
+    <div class="card">
+      <h2>sing-box 配置 <span class="muted">/data/adb/app_proxy/config.json</span></h2>
+      <textarea id="cfg-text" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+      <div class="row" style="margin-top:10px">
+        <button class="btn" id="btn-cfg-reload">重新读取</button>
+        <button class="btn" id="btn-cfg-format">格式化</button>
+        <button class="btn" id="btn-cfg-check">校验</button>
+        <button class="btn primary" id="btn-cfg-save">校验并保存</button>
+      </div>
+      <div class="msg" id="cfg-msg"></div>
+    </div>
+    <div class="card">
+      <h2>快速生成模板（只填进编辑框，不会自动保存）</h2>
+      <div class="grid2">
+        <div class="field"><span>上游 HTTP 代理地址</span><input type="text" id="tp-host" placeholder="192.168.1.10"></div>
+        <div class="field"><span>端口</span><input type="number" id="tp-port" placeholder="8888"></div>
+        <div class="field"><span>用户名（可选）</span><input type="text" id="tp-user"></div>
+        <div class="field"><span>密码（可选）</span><input type="password" id="tp-pass"></div>
+      </div>
+      <div class="field"><span>日志级别</span>
+        <select id="tp-level"><option>info</option><option>debug</option><option>warn</option><option>error</option></select>
+      </div>
+      <button class="btn" id="btn-tpl">生成到编辑框</button>
+    </div>
+  </section>
+
+  <!-- 日志 -->
+  <section id="tab-logs">
+    <div class="card">
+      <h2>sing-box 日志（最后 300 行）</h2>
+      <div class="row">
+        <button class="btn" id="btn-log-refresh">刷新</button>
+        <button class="btn danger" id="btn-log-clear">清空</button>
+        <label class="chk"><input type="checkbox" id="log-auto"> 自动刷新</label>
+      </div>
+      <pre class="out" id="log-out"></pre>
+    </div>
+  </section>
+</main>
+
+<script>
+(() => {
+  const MOD = '/data/adb/modules/app_proxy';
+  const DATA = '/data/adb/app_proxy';
+  const PROXY = `sh ${MOD}/scripts/proxy.sh`;
+  const CFG = `${DATA}/config.json`;
+  const SETTINGS = `${DATA}/settings.conf`;
+  const LOG = `${DATA}/run/sing-box.log`;
+  const $ = (id) => document.getElementById(id);
+
+  // ---------- KernelSU bridge ----------
+  let cbSeq = 0;
+  function sh(cmd) {
+    return new Promise((resolve) => {
+      if (typeof ksu === 'undefined') { resolve({ errno: -1, stdout: '', stderr: 'ksu not available' }); return; }
+      const name = `__ap_cb_${Date.now()}_${cbSeq++}`;
+      window[name] = (errno, stdout, stderr) => { delete window[name]; resolve({ errno, stdout, stderr }); };
+      try { ksu.exec(cmd, '{}', name); }
+      catch (e) { delete window[name]; resolve({ errno: -1, stdout: '', stderr: String(e) }); }
+    });
+  }
+  function toast(m) { try { ksu.toast(m); } catch (_) {} }
+  function b64(text) {
+    const bytes = new TextEncoder().encode(text);
+    let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(s);
+  }
+  async function writeFile(path, text) {
+    const tmp = `${path}.tmp.${Date.now()}`;
+    const r = await sh(`printf '%s' '${b64(text)}' | base64 -d > '${tmp}' && chmod 600 '${tmp}' && mv -f '${tmp}' '${path}'`);
+    if (r.errno !== 0) throw new Error(r.stderr || 'write failed');
+  }
+  async function readFile(path) {
+    const r = await sh(`cat '${path}' 2>/dev/null`);
+    return r.errno === 0 ? r.stdout : '';
+  }
+  function setMsg(el, text, cls) { el.className = 'msg' + (cls ? ' ' + cls : ''); el.textContent = text || ''; }
+  function parseKV(text) {
+    const o = {};
+    for (const line of text.split('\n')) {
+      const m = line.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
+      if (m) o[m[1]] = m[2].replace(/^"(.*)"$/, '$1');
+    }
+    return o;
+  }
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  if (typeof ksu === 'undefined') $('noksu').style.display = 'block';
+
+  // ---------- tabs ----------
+  let currentTab = 'status';
+  document.querySelectorAll('nav button').forEach((b) => b.addEventListener('click', () => {
+    document.querySelectorAll('nav button').forEach((x) => x.classList.toggle('active', x === b));
+    document.querySelectorAll('section').forEach((s) => s.classList.toggle('active', s.id === 'tab-' + b.dataset.tab));
+    currentTab = b.dataset.tab;
+    if (currentTab === 'status') refreshStatus();
+    if (currentTab === 'apps') loadApps();
+    if (currentTab === 'config' && !cfgLoaded) loadConfig();
+    if (currentTab === 'logs') loadLog();
+  }));
+
+  // ---------- status ----------
+  let lastStatus = {};
+  async function refreshStatus() {
+    const r = await sh(`${PROXY} status`);
+    const s = parseKV(r.stdout);
+    lastStatus = s;
+    const running = s.running === '1';
+    $('st-dot').className = 'dot ' + (running ? 'on' : 'off');
+    $('st-title').textContent = running ? (s.rules === '1' ? '运行中' : '运行中（规则缺失！）') : (s.rules === '1' ? '已停止（规则残留！）' : '已停止');
+    const rows = [
+      ['开机自启', s.enabled === '1' ? '是' : '否'],
+      ['PID', s.pid || '-'],
+      ['守护进程', s.watchdog === '1' ? '运行中（sing-box 意外退出会自动拉起）' : '未运行'],
+      ['入站端口', s.port || '-'],
+      ['目标应用', s.packages || '（未选择）'],
+      ['生效 UID', s.uids || '-'],
+      ['已重定向', s.redirect_pkts ? `${s.redirect_pkts} 包 / ${fmtBytes(+s.redirect_bytes || 0)}` : '-'],
+      ['拦截 QUIC', s.quic_rejected || '-'],
+      ['拦截 IPv6', s.ipv6_rejected || '-'],
+      ['sing-box', s.version || '-'],
+    ];
+    $('st-kv').innerHTML = rows.map(([k, v]) => `<div>${esc(k)}</div><div>${esc(v)}</div>`).join('');
+  }
+  function fmtBytes(n) { const u = ['B', 'KB', 'MB', 'GB']; let i = 0; while (n >= 1024 && i < 3) { n /= 1024; i++; } return n.toFixed(i ? 1 : 0) + ' ' + u[i]; }
+  async function act(cmd, label) {
+    ['btn-start', 'btn-stop', 'btn-restart'].forEach((id) => $(id).disabled = true);
+    setMsg($('st-msg'), label + '…');
+    const r = await sh(`${PROXY} ${cmd} 2>&1`);
+    setMsg($('st-msg'), (r.stdout + r.stderr).trim(), r.errno === 0 ? 'ok' : 'err');
+    ['btn-start', 'btn-stop', 'btn-restart'].forEach((id) => $(id).disabled = false);
+    await refreshStatus();
+    return r.errno === 0;
+  }
+  $('btn-start').onclick = () => act('start', '启动中');
+  $('btn-stop').onclick = () => act('stop', '停止中');
+  $('btn-restart').onclick = () => act('restart', '重启中');
+  $('btn-refresh').onclick = refreshStatus;
+  $('btn-rules').onclick = async () => {
+    const r = await sh(`${PROXY} rules 2>&1`);
+    $('rules-out').style.display = 'block';
+    $('rules-out').textContent = r.stdout + r.stderr;
+  };
+  setInterval(() => { if (currentTab === 'status' && !document.hidden) refreshStatus(); }, 3000);
+
+  // ---------- apps ----------
+  let apps = null;        // [{pkg, uid, user}]
+  let settings = {};
+  let selected = new Set();
+  const PKG_RE = /^(uid:[0-9]+|[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+)$/;
+
+  async function loadSettings() {
+    settings = parseKV(await readFile(SETTINGS));
+    selected = new Set((settings.PACKAGES || '').split(/\s+/).filter(Boolean));
+    $('opt-port').value = settings.REDIR_PORT || 7893;
+    $('opt-lan').checked = (settings.BYPASS_LAN ?? '1') === '1';
+    $('opt-quic').checked = (settings.BLOCK_QUIC ?? '1') === '1';
+    $('opt-ipv6').checked = (settings.BLOCK_IPV6 ?? '1') === '1';
+    $('app-manual').value = [...selected].filter((p) => !apps || !apps.some((a) => a.pkg === p)).join(' ');
+  }
+  async function loadApps() {
+    await loadSettings();
+    if (!apps) {
+      const [all, third] = await Promise.all([sh('pm list packages -U'), sh('pm list packages -3')]);
+      const thirdSet = new Set(third.stdout.split('\n').map((l) => l.replace(/^package:/, '').trim()).filter(Boolean));
+      apps = all.stdout.split('\n').map((l) => {
+        const m = l.match(/^package:(\S+)\s+uid:(\S+)/);
+        return m ? { pkg: m[1], uid: m[2], user: thirdSet.has(m[1]) } : null;
+      }).filter(Boolean).sort((a, b) => a.pkg.localeCompare(b.pkg));
+      $('app-manual').value = [...selected].filter((p) => !apps.some((a) => a.pkg === p)).join(' ');
+    }
+    renderApps();
+  }
+  function renderTags() {
+    const all = currentSelection();
+    $('sel-tags').innerHTML = all.length ? all.map((p) => `<span class="tag">${esc(p)}</span>`).join('') : '无';
+  }
+  function renderApps() {
+    const q = $('app-search').value.trim().toLowerCase();
+    const userOnly = $('app-user-only').checked, selOnly = $('app-sel-only').checked;
+    const list = apps.filter((a) => (!userOnly || a.user || selected.has(a.pkg)) && (!selOnly || selected.has(a.pkg)) && (!q || a.pkg.toLowerCase().includes(q)));
+    $('app-list').innerHTML = list.length ? list.map((a) =>
+      `<label class="app"><input type="checkbox" data-pkg="${esc(a.pkg)}" ${selected.has(a.pkg) ? 'checked' : ''}>
+        <span class="name">${esc(a.pkg)}</span><span class="uid">${esc(a.uid)}</span></label>`).join('')
+      : '<div class="app muted">没有匹配的应用</div>';
+    renderTags();
+  }
+  $('app-list').addEventListener('change', (e) => {
+    const p = e.target.dataset && e.target.dataset.pkg;
+    if (!p) return;
+    e.target.checked ? selected.add(p) : selected.delete(p);
+    renderTags();
+  });
+  ['app-search', 'app-user-only', 'app-sel-only'].forEach((id) => $(id).addEventListener('input', () => apps && renderApps()));
+  $('app-manual').addEventListener('input', renderTags);
+  function currentSelection() {
+    const manual = $('app-manual').value.split(/\s+/).filter(Boolean);
+    const fromList = [...selected].filter((p) => apps && apps.some((a) => a.pkg === p));
+    return [...new Set([...fromList, ...manual])];
+  }
+  $('btn-save-apps').onclick = async () => {
+    const msg = $('apps-msg');
+    const pkgs = currentSelection();
+    const bad = pkgs.filter((p) => !PKG_RE.test(p));
+    if (bad.length) return setMsg(msg, '无效的包名: ' + bad.join(', '), 'err');
+    const port = parseInt($('opt-port').value, 10);
+    if (!(port > 0 && port < 65536)) return setMsg(msg, '端口无效', 'err');
+    const text = [
+      `ENABLED=${settings.ENABLED === '1' ? 1 : 0}`,
+      `PACKAGES="${pkgs.join(' ')}"`,
+      `REDIR_PORT=${port}`,
+      `BYPASS_LAN=${$('opt-lan').checked ? 1 : 0}`,
+      `BLOCK_QUIC=${$('opt-quic').checked ? 1 : 0}`,
+      `BLOCK_IPV6=${$('opt-ipv6').checked ? 1 : 0}`,
+      '',
+    ].join('\n');
+    try {
+      await writeFile(SETTINGS, text);
+      selected = new Set(pkgs);
+      const st = parseKV((await sh(`${PROXY} status`)).stdout);
+      if (st.running === '1') {
+        const r = await sh(`${PROXY} restart 2>&1`);
+        setMsg(msg, '已保存并重启：\n' + (r.stdout + r.stderr).trim(), r.errno === 0 ? 'ok' : 'err');
+      } else {
+        setMsg(msg, '已保存。到「状态」页点启动即可生效。', 'ok');
+      }
+      toast('已保存');
+    } catch (e) { setMsg(msg, '保存失败: ' + e.message, 'err'); }
+  };
+
+  // ---------- config ----------
+  let cfgLoaded = false;
+  async function loadConfig() {
+    const text = await readFile(CFG);
+    $('cfg-text').value = text;
+    cfgLoaded = true;
+    setMsg($('cfg-msg'), text ? '' : '还没有 config.json。可以用下方「快速生成模板」，或直接粘贴你的配置。', text ? '' : 'warn');
+  }
+  function lintConfig(text, port) {
+    let obj;
+    try { obj = JSON.parse(text); } catch (e) { return { err: 'JSON 语法错误: ' + e.message }; }
+    const warns = [];
+    const inb = (obj.inbounds || []).find((i) => i.type === 'redirect' && +i.listen_port === +port);
+    if (!inb) warns.push(`没有找到 type=redirect、listen_port=${port} 的入站，透明代理将无法启动（端口在「应用」页设置）。`);
+    return { obj, warns };
+  }
+  async function checkConfig(text) {
+    const tmp = `${DATA}/run/config.check.json`;
+    await writeFile(tmp, text);
+    // NOTE: never use `exit` here: KernelSU runs this through libsu, which appends its own
+    // status echo after the command; exiting the shell early makes the whole call report failure.
+    const r = await sh(`${PROXY} check '${tmp}' 2>&1; rc=$?; rm -f '${tmp}'; [ "$rc" -eq 0 ]`);
+    return r;
+  }
+  async function currentPort() { const s = parseKV(await readFile(SETTINGS)); return s.REDIR_PORT || 7893; }
+  $('btn-cfg-reload').onclick = loadConfig;
+  $('btn-cfg-format').onclick = () => {
+    try { $('cfg-text').value = JSON.stringify(JSON.parse($('cfg-text').value), null, 2) + '\n'; setMsg($('cfg-msg'), ''); }
+    catch (e) { setMsg($('cfg-msg'), 'JSON 语法错误: ' + e.message, 'err'); }
+  };
+  $('btn-cfg-check').onclick = async () => {
+    const text = $('cfg-text').value, port = await currentPort();
+    const l = lintConfig(text, port);
+    if (l.err) return setMsg($('cfg-msg'), l.err, 'err');
+    const r = await checkConfig(text);
+    const out = (r.stdout + r.stderr).trim();
+    setMsg($('cfg-msg'), (r.errno === 0 ? '✔ sing-box check 通过' : '✘ 校验失败\n' + out) + (l.warns.length ? '\n⚠ ' + l.warns.join('\n⚠ ') : ''),
+      r.errno !== 0 ? 'err' : (l.warns.length ? 'warn' : 'ok'));
+  };
+  $('btn-cfg-save').onclick = async () => {
+    const msg = $('cfg-msg');
+    const text = $('cfg-text').value, port = await currentPort();
+    const l = lintConfig(text, port);
+    if (l.err) return setMsg(msg, l.err, 'err');
+    const r = await checkConfig(text);
+    if (r.errno !== 0) return setMsg(msg, '✘ 校验失败，未保存\n' + (r.stdout + r.stderr).trim(), 'err');
+    try {
+      await writeFile(CFG, text.endsWith('\n') ? text : text + '\n');
+      const st = parseKV((await sh(`${PROXY} status`)).stdout);
+      let extra = '';
+      if (st.running === '1') {
+        const rr = await sh(`${PROXY} restart 2>&1`);
+        extra = '\n已重启：' + (rr.stdout + rr.stderr).trim();
+      }
+      setMsg(msg, '✔ 已保存' + extra + (l.warns.length ? '\n⚠ ' + l.warns.join('\n⚠ ') : ''), l.warns.length ? 'warn' : 'ok');
+      toast('配置已保存');
+    } catch (e) { setMsg(msg, '保存失败: ' + e.message, 'err'); }
+  };
+  $('btn-tpl').onclick = async () => {
+    const host = $('tp-host').value.trim(), port = parseInt($('tp-port').value, 10);
+    if (!host || !(port > 0 && port < 65536)) return setMsg($('cfg-msg'), '请填写上游代理地址和端口', 'err');
+    const up = { type: 'http', tag: 'upstream', server: host, server_port: port };
+    if ($('tp-user').value) up.username = $('tp-user').value;
+    if ($('tp-pass').value) up.password = $('tp-pass').value;
+    const cfg = {
+      log: { level: $('tp-level').value, timestamp: true },
+      inbounds: [{ type: 'redirect', tag: 'redirect-in', listen: '127.0.0.1', listen_port: +(await currentPort()) }],
+      outbounds: [up],
+      route: { rules: [{ action: 'sniff' }, { network: 'udp', action: 'reject' }], final: 'upstream' },
+    };
+    $('cfg-text').value = JSON.stringify(cfg, null, 2) + '\n';
+    setMsg($('cfg-msg'), '模板已填入编辑框，确认后点「校验并保存」。', 'warn');
+  };
+
+  // ---------- logs ----------
+  async function loadLog() {
+    const r = await sh(`tail -n 300 '${LOG}' 2>/dev/null`);
+    const el = $('log-out');
+    el.textContent = r.stdout || '（暂无日志）';
+    el.scrollTop = el.scrollHeight;
+  }
+  $('btn-log-refresh').onclick = loadLog;
+  $('btn-log-clear').onclick = async () => { await sh(`: > '${LOG}'`); loadLog(); };
+  setInterval(() => { if (currentTab === 'logs' && $('log-auto').checked && !document.hidden) loadLog(); }, 2000);
+
+  refreshStatus();
+})();
+</script>
+</body>
+</html>
