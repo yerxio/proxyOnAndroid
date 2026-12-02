@@ -243,8 +243,11 @@ case "$1" in
   stop) load_settings; do_stop; set_enabled 0; log "stopped" ;;
   restart) do_start ;;
   boot)
-    load_settings
-    if [ "$ENABLED" = "1" ]; then do_start; else log "not enabled, skip"; fi ;;
+    # The proxy never starts on boot: every reboot leaves it disabled until started by hand.
+    # Clear the state left over from before the reboot (iptables rules are already gone).
+    set_enabled 0
+    rm -f "$PIDF" "$UIDF" "$WDPID"
+    log "boot: proxy disabled, start it from the WebUI or the Action button" ;;
   status) do_status ;;
   watchdog) do_watchdog ;;
   check)

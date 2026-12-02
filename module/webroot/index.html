@@ -236,7 +236,7 @@
     $('st-dot').className = 'dot ' + (running ? 'on' : 'off');
     $('st-title').textContent = running ? (s.rules === '1' ? '运行中' : '运行中（规则缺失！）') : (s.rules === '1' ? '已停止（规则残留！）' : '已停止');
     const rows = [
-      ['开机自启', s.enabled === '1' ? '是' : '否'],
+      ['已启用', s.enabled === '1' ? '是（重启手机后自动关闭）' : '否'],
       ['PID', s.pid || '-'],
       ['守护进程', s.watchdog === '1' ? '运行中（sing-box 意外退出会自动拉起）' : '未运行'],
       ['入站端口', s.port || '-'],

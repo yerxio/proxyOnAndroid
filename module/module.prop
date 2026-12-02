@@ -1,6 +1,6 @@
 id=app_proxy
 name=App Proxy
-version=v0.1.2
-versionCode=3
+version=v0.1.3
+versionCode=4
 author=yerxio
 description=Per-app transparent HTTP proxy (iptables + sing-box), no VPN. Configure in WebUI.
