@@ -58,6 +58,19 @@
   .msg.ok { color: var(--ok); } .msg.err { color: var(--bad); } .msg.warn { color: var(--warn); }
   .muted { color: var(--muted); font-size: 12px; }
   #noksu { display: none; background: var(--bad); color: #fff; padding: 10px 16px; }
+  textarea.short { min-height: 70px; white-space: pre-wrap; word-break: break-all; }
+  .plist { border: 1px solid var(--line); border-radius: 8px; }
+  .prow { padding: 10px; border-bottom: 1px solid var(--line); }
+  .prow:last-child { border-bottom: 0; }
+  .prow.active { background: var(--code); }
+  .prow .pname { font-weight: 600; word-break: break-all; }
+  .prow .pact { margin-top: 8px; gap: 6px; }
+  .prow .pact .btn { padding: 4px 10px; font-size: 13px; }
+  .tag.on { color: var(--accent); border-color: var(--accent); }
+  .tag.ok { color: var(--ok); } .tag.bad { color: var(--bad); }
+  .seg { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin-bottom: 10px; }
+  .seg button { flex: 1; border: 0; background: none; color: var(--muted); padding: 7px; font-size: 14px; }
+  .seg button.on { background: var(--accent); color: #fff; }
 </style>
 </head>
 <body>
@@ -68,8 +81,8 @@
 </header>
 <nav>
   <button data-tab="status" class="active">状态</button>
+  <button data-tab="proxy">代理</button>
   <button data-tab="apps">应用</button>
-  <button data-tab="config">配置</button>
   <button data-tab="logs">日志</button>
 </nav>
 <main>
@@ -77,6 +90,7 @@
   <section id="tab-status" class="active">
     <div class="card">
       <h2><span id="st-dot" class="dot"></span><span id="st-title">读取中…</span></h2>
+      <div class="field"><span>当前代理（运行中切换会自动重启）</span><select id="st-profile"></select></div>
       <div class="kv" id="st-kv"></div>
       <div class="row" style="margin-top:12px">
         <button class="btn primary" id="btn-start">启动</button>
@@ -112,7 +126,7 @@
     </div>
     <div class="card">
       <h2>选项</h2>
-      <div class="field"><span>sing-box redirect 入站端口（config.json 里必须一致）</span><input type="number" id="opt-port" min="1" max="65535"></div>
+      <div class="field"><span>sing-box redirect 入站端口（简单模式的代理会自动使用；高级 JSON 需自己保持一致）</span><input type="number" id="opt-port" min="1" max="65535"></div>
       <label class="chk"><input type="checkbox" id="opt-lan"> 内网 / 本地地址直连，不走代理</label>
       <label class="chk"><input type="checkbox" id="opt-quic"> 拦截 UDP 443（QUIC），迫使应用回退到 TCP</label>
       <label class="chk"><input type="checkbox" id="opt-ipv6"> 拦截目标应用的 IPv6，防止流量绕过代理</label>
@@ -123,31 +137,67 @@
     </div>
   </section>
 
-  <!-- 配置 -->
-  <section id="tab-config">
-    <div class="card">
-      <h2>sing-box 配置 <span class="muted">/data/adb/app_proxy/config.json</span></h2>
-      <textarea id="cfg-text" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
-      <div class="row" style="margin-top:10px">
-        <button class="btn" id="btn-cfg-reload">重新读取</button>
-        <button class="btn" id="btn-cfg-format">格式化</button>
-        <button class="btn" id="btn-cfg-check">校验</button>
-        <button class="btn primary" id="btn-cfg-save">校验并保存</button>
+  <!-- 代理 -->
+  <section id="tab-proxy">
+    <div id="px-list-view">
+      <div class="card">
+        <h2>代理配置 <span class="muted">同一时间只启用一套</span></h2>
+        <div class="plist" id="px-list"><div class="prow muted">加载中…</div></div>
+        <div class="row" style="margin-top:10px">
+          <button class="btn primary" id="btn-px-new">新建代理</button>
+          <button class="btn" id="btn-px-test-all">全部测试</button>
+        </div>
+        <div class="field" style="margin-top:10px"><span>测试地址（通过代理访问它，返回 2xx 即算连通）</span>
+          <input type="text" id="px-test-url" autocapitalize="off" spellcheck="false"></div>
+        <div class="msg" id="px-msg"></div>
       </div>
-      <div class="msg" id="cfg-msg"></div>
+      <div class="card">
+        <h2>导入</h2>
+        <div class="field">
+          <span>粘贴代理链接（http://user:pass@host:port、socks5://host:port，可在末尾加 #名称），或完整的 sing-box JSON 配置</span>
+          <textarea id="px-import" class="short" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+        </div>
+        <button class="btn" id="btn-px-import">导入并编辑</button>
+        <div class="msg" id="px-import-msg"></div>
+      </div>
     </div>
-    <div class="card">
-      <h2>快速生成模板（只填进编辑框，不会自动保存）</h2>
-      <div class="grid2">
-        <div class="field"><span>上游 HTTP 代理地址</span><input type="text" id="tp-host" placeholder="192.168.1.10"></div>
-        <div class="field"><span>端口</span><input type="number" id="tp-port" placeholder="8888"></div>
-        <div class="field"><span>用户名（可选）</span><input type="text" id="tp-user"></div>
-        <div class="field"><span>密码（可选）</span><input type="password" id="tp-pass"></div>
+
+    <div id="px-edit-view" style="display:none">
+      <div class="card">
+        <div class="row" style="margin-bottom:10px">
+          <button class="btn" id="btn-pe-back">← 返回</button>
+          <h2 style="margin:0" id="pe-title">新建代理</h2>
+        </div>
+        <div class="field"><span>名称</span><input type="text" id="pe-name" maxlength="40" placeholder="公司代理"></div>
+        <div class="seg" id="pe-seg"><button data-mode="node">简单</button><button data-mode="raw">高级 JSON</button></div>
+        <div id="pe-node">
+          <div class="field"><span>类型</span>
+            <select id="pe-type"><option value="http">HTTP</option><option value="socks5">SOCKS5</option></select>
+          </div>
+          <div class="grid2">
+            <div class="field"><span>地址</span><input type="text" id="pe-server" placeholder="192.168.1.10" autocapitalize="off"></div>
+            <div class="field"><span>端口</span><input type="number" id="pe-port" min="1" max="65535" placeholder="8080"></div>
+            <div class="field"><span>用户名（可选）</span><input type="text" id="pe-user" autocapitalize="off" autocomplete="off"></div>
+            <div class="field"><span>密码（可选）</span><input type="password" id="pe-pass" autocomplete="off"></div>
+          </div>
+          <div class="field"><span>日志级别</span>
+            <select id="pe-level"><option>info</option><option>debug</option><option>warn</option><option>error</option></select>
+          </div>
+          <div class="muted">保存时会按「应用」页的入站端口生成 sing-box 配置。</div>
+        </div>
+        <div id="pe-raw" style="display:none">
+          <textarea id="pe-json" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+          <div class="row" style="margin-top:8px">
+            <button class="btn" id="btn-pe-format">格式化</button>
+            <button class="btn" id="btn-pe-check">校验</button>
+          </div>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <button class="btn primary" id="btn-pe-save">校验并保存</button>
+          <button class="btn" id="btn-pe-cancel">取消</button>
+        </div>
+        <div class="msg" id="pe-msg"></div>
       </div>
-      <div class="field"><span>日志级别</span>
-        <select id="tp-level"><option>info</option><option>debug</option><option>warn</option><option>error</option></select>
-      </div>
-      <button class="btn" id="btn-tpl">生成到编辑框</button>
     </div>
   </section>
 
@@ -222,7 +272,7 @@
     currentTab = b.dataset.tab;
     if (currentTab === 'status') refreshStatus();
     if (currentTab === 'apps') loadApps();
-    if (currentTab === 'config' && !cfgLoaded) loadConfig();
+    if (currentTab === 'proxy') renderProfiles();
     if (currentTab === 'logs') loadLog();
   }));
 
@@ -232,6 +282,8 @@
     const r = await sh(`${PROXY} status`);
     const s = parseKV(r.stdout);
     lastStatus = s;
+    if (r.errno === 0 && s.profile !== activeId) { activeId = s.profile || ''; renderProfiles(); }
+    if (document.activeElement !== $('st-profile')) $('st-profile').value = findProfile(activeId) ? activeId : '';
     const running = s.running === '1';
     $('st-dot').className = 'dot ' + (running ? 'on' : 'off');
     $('st-title').textContent = running ? (s.rules === '1' ? '运行中' : '运行中（规则缺失！）') : (s.rules === '1' ? '已停止（规则残留！）' : '已停止');
@@ -332,8 +384,11 @@
     if (bad.length) return setMsg(msg, '无效的包名: ' + bad.join(', '), 'err');
     const port = parseInt($('opt-port').value, 10);
     if (!(port > 0 && port < 65536)) return setMsg(msg, '端口无效', 'err');
+    // Re-read the file: ENABLED / ACTIVE_PROFILE may have changed since this page loaded it.
+    const cur = parseKV(await readFile(SETTINGS));
     const text = [
-      `ENABLED=${settings.ENABLED === '1' ? 1 : 0}`,
+      `ENABLED=${cur.ENABLED === '1' ? 1 : 0}`,
+      `ACTIVE_PROFILE=${ID_RE.test(cur.ACTIVE_PROFILE || '') ? cur.ACTIVE_PROFILE : ''}`,
       `PACKAGES="${pkgs.join(' ')}"`,
       `REDIR_PORT=${port}`,
       `BYPASS_LAN=${$('opt-lan').checked ? 1 : 0}`,
@@ -343,25 +398,159 @@
     ].join('\n');
     try {
       await writeFile(SETTINGS, text);
+      settings = parseKV(text);
       selected = new Set(pkgs);
+      let portNote = '';
+      if (String(port) !== String(cur.REDIR_PORT || 7893)) {
+        const raw = await applyPortChange(port);
+        portNote = '\n入站端口已改为 ' + port + '，简单模式的代理已自动更新。' +
+          (raw.length ? '\n⚠ 以下高级 JSON 代理需要手动修改 redirect 入站端口：' + raw.join('、') : '');
+      }
       const st = parseKV((await sh(`${PROXY} status`)).stdout);
       if (st.running === '1') {
         const r = await sh(`${PROXY} restart 2>&1`);
-        setMsg(msg, '已保存并重启：\n' + (r.stdout + r.stderr).trim(), r.errno === 0 ? 'ok' : 'err');
+        setMsg(msg, '已保存并重启：\n' + (r.stdout + r.stderr).trim() + portNote, r.errno !== 0 ? 'err' : (portNote.includes('⚠') ? 'warn' : 'ok'));
       } else {
-        setMsg(msg, '已保存。到「状态」页点启动即可生效。', 'ok');
+        setMsg(msg, '已保存。到「状态」页点启动即可生效。' + portNote, portNote.includes('⚠') ? 'warn' : 'ok');
       }
       toast('已保存');
     } catch (e) { setMsg(msg, '保存失败: ' + e.message, 'err'); }
   };
 
-  // ---------- config ----------
-  let cfgLoaded = false;
-  async function loadConfig() {
-    const text = await readFile(CFG);
-    $('cfg-text').value = text;
-    cfgLoaded = true;
-    setMsg($('cfg-msg'), text ? '' : '还没有 config.json。可以用下方「快速生成模板」，或直接粘贴你的配置。', text ? '' : 'warn');
+  // ---------- proxy profiles ----------
+  // profiles.json: { version: 1, profiles: [{ id, name, kind: 'node'|'raw', node?, updated }] }
+  // profiles/<id>.json: the complete sing-box config of each profile (what proxy.sh runs).
+  const PROFILES_DIR = `${DATA}/profiles`;
+  const PROFILES_IDX = `${DATA}/profiles.json`;
+  const ID_RE = /^[a-z0-9_]{1,64}$/;
+  let profiles = [];
+  let activeId = '';
+  const testResults = {};   // id -> { ok, text }
+  const profFile = (id) => `${PROFILES_DIR}/${id}.json`;
+  const newId = () => 'p_' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
+  const findProfile = (id) => profiles.find((p) => p.id === id);
+
+  async function loadProfiles() {
+    await sh(`${PROXY} migrate`);   // creates profiles/ (and moves an old config.json) if needed
+    let list = [];
+    try { list = JSON.parse(await readFile(PROFILES_IDX)).profiles || []; } catch (_) { list = []; }
+    profiles = list.filter((p) => p && ID_RE.test(p.id));
+    activeId = parseKV(await readFile(SETTINGS)).ACTIVE_PROFILE || '';
+    renderProfiles();
+  }
+  async function saveIndex() {
+    await writeFile(PROFILES_IDX, JSON.stringify({ version: 1, profiles }, null, 2) + '\n');
+  }
+
+  function nodeSummary(p) {
+    if (p.kind === 'node' && p.node) return `${p.node.type} ${p.node.server}:${p.node.port}` + (p.node.username ? ' · 认证' : '');
+    return '自定义 sing-box 配置';
+  }
+  function renderProfiles() {
+    const running = lastStatus.running === '1';
+    $('px-list').innerHTML = profiles.length ? profiles.map((p) => {
+      const on = p.id === activeId, t = testResults[p.id];
+      return `<div class="prow${on ? ' active' : ''}">
+        <div class="pname">${esc(p.name)} <span class="tag">${p.kind === 'node' ? esc(p.node.type) : 'JSON'}</span>${on ? ` <span class="tag on">${running ? '使用中' : '已选中'}</span>` : ''}</div>
+        <div class="muted">${esc(nodeSummary(p))}${t ? ` · <span class="tag ${t.ok ? 'ok' : 'bad'}">${esc(t.ok ? t.text : '失败')}</span>` : ''}</div>
+        ${t && !t.ok && t.err ? `<div class="msg err" style="margin-top:4px">${esc(t.err)}</div>` : ''}
+        <div class="row pact">
+          ${on ? '' : `<button class="btn primary" data-act="use" data-id="${p.id}">使用</button>`}
+          <button class="btn" data-act="edit" data-id="${p.id}">编辑</button>
+          <button class="btn" data-act="copy" data-id="${p.id}">复制</button>
+          <button class="btn" data-act="test" data-id="${p.id}">测试</button>
+          ${on ? '' : `<button class="btn danger" data-act="del" data-id="${p.id}">删除</button>`}
+        </div></div>`;
+    }).join('') : '<div class="prow muted">还没有代理。点「新建代理」，或在下方粘贴链接导入。</div>';
+    renderProfileSelect();
+  }
+  function renderProfileSelect() {
+    const sel = $('st-profile');
+    const opts = profiles.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`);
+    if (!findProfile(activeId)) opts.unshift(`<option value="">${profiles.length ? '（未选择）' : '（还没有代理，到「代理」页添加）'}</option>`);
+    sel.innerHTML = opts.join('');
+    sel.value = findProfile(activeId) ? activeId : '';
+  }
+
+  async function switchProfile(id, msgEl) {
+    setMsg(msgEl, '切换中…');
+    const r = await sh(`${PROXY} switch ${id} 2>&1`);
+    setMsg(msgEl, (r.stdout + r.stderr).trim(), r.errno === 0 ? 'ok' : 'err');
+    activeId = parseKV(await readFile(SETTINGS)).ACTIVE_PROFILE || '';
+    await refreshStatus();
+    renderProfiles();
+    return r.errno === 0;
+  }
+  $('st-profile').onchange = (e) => { if (ID_RE.test(e.target.value)) switchProfile(e.target.value, $('st-msg')); };
+
+  const DEFAULT_TEST_URL = 'http://connect.rom.miui.com/generate_204';
+  const URL_RE = /^https?:\/\/[^\s'"\`$]+$/;
+  try { $('px-test-url').value = localStorage.getItem('ap_test_url') || DEFAULT_TEST_URL; } catch (_) { $('px-test-url').value = DEFAULT_TEST_URL; }
+  $('px-test-url').addEventListener('change', () => {
+    const v = $('px-test-url').value.trim();
+    if (!URL_RE.test(v)) { setMsg($('px-msg'), '测试地址必须是 http:// 或 https:// 开头的网址', 'err'); return; }
+    setMsg($('px-msg'), '');
+    try { localStorage.setItem('ap_test_url', v); } catch (_) {}
+  });
+  async function testProfile(id) {
+    const url = $('px-test-url').value.trim();
+    if (!URL_RE.test(url)) return setMsg($('px-msg'), '测试地址必须是 http:// 或 https:// 开头的网址', 'err');
+    testResults[id] = { ok: true, text: '测试中…' };
+    renderProfiles();
+    const s = parseKV((await sh(`${PROXY} test ${id} '${url}' 2>&1`)).stdout);
+    testResults[id] = s.ok === '1' ? { ok: true, text: `${s.ms} ms` } : { ok: false, err: s.err || '' };
+    renderProfiles();
+  }
+  $('btn-px-test-all').onclick = async () => { for (const p of profiles) await testProfile(p.id); };
+
+  let delArmed = '';   // two-tap delete (WebView may not support confirm())
+  $('px-list').addEventListener('click', async (e) => {
+    const b = e.target.closest('button[data-act]');
+    if (!b) return;
+    const id = b.dataset.id, p = findProfile(id), msg = $('px-msg');
+    if (!p) return;
+    if (b.dataset.act === 'use') return switchProfile(id, msg);
+    if (b.dataset.act === 'edit') return openEditor(p);
+    if (b.dataset.act === 'test') return testProfile(id);
+    if (b.dataset.act === 'copy') {
+      const nid = newId();
+      const r = await sh(`cp '${profFile(id)}' '${profFile(nid)}' && chmod 600 '${profFile(nid)}'`);
+      if (r.errno !== 0) return setMsg(msg, '复制失败: ' + r.stderr, 'err');
+      profiles.push({ ...JSON.parse(JSON.stringify(p)), id: nid, name: (p.name + ' 副本').slice(0, 40), updated: Math.floor(Date.now() / 1000) });
+      await saveIndex();
+      renderProfiles();
+      return setMsg(msg, `已复制为「${p.name} 副本」`, 'ok');
+    }
+    if (b.dataset.act === 'del') {
+      if (id === activeId) return setMsg(msg, '正在使用的代理不能删除，先切换到其他代理。', 'err');
+      if (delArmed !== id) {
+        delArmed = id;
+        b.textContent = '确认删除';
+        setTimeout(() => { if (delArmed === id) { delArmed = ''; renderProfiles(); } }, 3000);
+        return;
+      }
+      delArmed = '';
+      await sh(`rm -f '${profFile(id)}'`);
+      profiles = profiles.filter((x) => x.id !== id);
+      delete testResults[id];
+      await saveIndex();
+      renderProfiles();
+      setMsg(msg, `已删除「${p.name}」`, 'ok');
+    }
+  });
+
+  // sing-box config for a "node" profile
+  function buildNodeConfig(n, port) {
+    const up = { type: n.type === 'socks5' ? 'socks' : 'http', tag: 'upstream', server: n.server, server_port: +n.port };
+    if (n.type === 'socks5') up.version = '5';
+    if (n.username) up.username = n.username;
+    if (n.password) up.password = n.password;
+    return {
+      log: { level: n.level || 'info', timestamp: true },
+      inbounds: [{ type: 'redirect', tag: 'redirect-in', listen: '127.0.0.1', listen_port: +port }],
+      outbounds: [up],
+      route: { rules: [{ action: 'sniff' }, { network: 'udp', action: 'reject' }], final: 'upstream' },
+    };
   }
   function lintConfig(text, port) {
     let obj;
@@ -376,58 +565,170 @@
     await writeFile(tmp, text);
     // NOTE: never use `exit` here: KernelSU runs this through libsu, which appends its own
     // status echo after the command; exiting the shell early makes the whole call report failure.
-    const r = await sh(`${PROXY} check '${tmp}' 2>&1; rc=$?; rm -f '${tmp}'; [ "$rc" -eq 0 ]`);
-    return r;
+    return sh(`${PROXY} check '${tmp}' 2>&1; rc=$?; rm -f '${tmp}'; [ "$rc" -eq 0 ]`);
   }
   async function currentPort() { const s = parseKV(await readFile(SETTINGS)); return s.REDIR_PORT || 7893; }
-  $('btn-cfg-reload').onclick = loadConfig;
-  $('btn-cfg-format').onclick = () => {
-    try { $('cfg-text').value = JSON.stringify(JSON.parse($('cfg-text').value), null, 2) + '\n'; setMsg($('cfg-msg'), ''); }
-    catch (e) { setMsg($('cfg-msg'), 'JSON 语法错误: ' + e.message, 'err'); }
+
+  // "http://user:pass@host:port#name" / "socks5://host:port" -> node fields, or null
+  function parseLink(text) {
+    let u;
+    try { u = new URL(text.trim()); } catch (_) { return null; }
+    const type = { 'http:': 'http', 'socks5:': 'socks5', 'socks5h:': 'socks5', 'socks:': 'socks5' }[u.protocol];
+    const host = u.hostname.replace(/^\[|\]$/g, '');
+    if (!type || !host) return null;
+    const dec = (s) => { try { return decodeURIComponent(s); } catch (_) { return s; } };
+    return {
+      name: u.hash ? dec(u.hash.slice(1)) : '',
+      node: { type, server: host, port: u.port || (type === 'http' ? '80' : '1080'), username: dec(u.username), password: dec(u.password), level: 'info' },
+    };
+  }
+
+  // ---------- profile editor ----------
+  let edit = null;   // { id (null = new), kind, wasNode }
+  function showEditor(on) {
+    $('px-list-view').style.display = on ? 'none' : '';
+    $('px-edit-view').style.display = on ? '' : 'none';
+    window.scrollTo(0, 0);
+  }
+  function setNodeForm(n) {
+    $('pe-type').value = n.type || 'http';
+    $('pe-server').value = n.server || '';
+    $('pe-port').value = n.port || '';
+    $('pe-user').value = n.username || '';
+    $('pe-pass').value = n.password || '';
+    $('pe-level').value = n.level || 'info';
+  }
+  function readNodeForm() {
+    const n = {
+      type: $('pe-type').value, server: $('pe-server').value.trim(), port: parseInt($('pe-port').value, 10),
+      username: $('pe-user').value, password: $('pe-pass').value, level: $('pe-level').value,
+    };
+    if (!n.server || /[\s/'"]/.test(n.server)) return { err: '请填写有效的代理地址' };
+    if (!(n.port > 0 && n.port < 65536)) return { err: '请填写有效的端口（1-65535）' };
+    return { node: n };
+  }
+  function setMode(mode) {
+    edit.kind = mode;
+    $('pe-node').style.display = mode === 'node' ? '' : 'none';
+    $('pe-raw').style.display = mode === 'raw' ? '' : 'none';
+    document.querySelectorAll('#pe-seg button').forEach((b) => b.classList.toggle('on', b.dataset.mode === mode));
+  }
+  $('pe-seg').addEventListener('click', async (e) => {
+    const mode = e.target.dataset && e.target.dataset.mode;
+    if (!mode || mode === edit.kind) return;
+    if (mode === 'raw') {
+      const f = readNodeForm();
+      if (f.err) return setMsg($('pe-msg'), '先把表单填完整，才能转成 JSON：' + f.err, 'err');
+      $('pe-json').value = JSON.stringify(buildNodeConfig(f.node, await currentPort()), null, 2) + '\n';
+      setMode('raw');
+      setMsg($('pe-msg'), '已转为 JSON，可以继续修改。保存后这个代理就是高级 JSON 类型，不能再切回简单模式。', 'warn');
+    } else if (edit.wasNode) {
+      setMode('node');
+      setMsg($('pe-msg'), '已切回简单模式，JSON 里的修改不会保存。', 'warn');
+    } else {
+      setMsg($('pe-msg'), '高级 JSON 无法转回简单模式。', 'err');
+    }
+  });
+  async function openEditor(p, draft) {
+    edit = { id: p ? p.id : null, kind: 'node', wasNode: true };
+    $('pe-title').textContent = p ? '编辑代理' : '新建代理';
+    const src = p || draft || {};
+    $('pe-name').value = src.name || '';
+    setNodeForm(src.node || {});
+    $('pe-json').value = '';
+    if ((src.kind || 'node') === 'raw') {
+      edit.wasNode = false;
+      $('pe-json').value = p ? await readFile(profFile(p.id)) : (src.json || '');
+    }
+    setMode(src.kind || 'node');
+    setMsg($('pe-msg'), '');
+    showEditor(true);
+  }
+  $('btn-px-new').onclick = () => openEditor(null);
+  $('btn-pe-back').onclick = $('btn-pe-cancel').onclick = () => { edit = null; showEditor(false); };
+  $('btn-pe-format').onclick = () => {
+    try { $('pe-json').value = JSON.stringify(JSON.parse($('pe-json').value), null, 2) + '\n'; setMsg($('pe-msg'), ''); }
+    catch (e) { setMsg($('pe-msg'), 'JSON 语法错误: ' + e.message, 'err'); }
   };
-  $('btn-cfg-check').onclick = async () => {
-    const text = $('cfg-text').value, port = await currentPort();
-    const l = lintConfig(text, port);
-    if (l.err) return setMsg($('cfg-msg'), l.err, 'err');
+  $('btn-pe-check').onclick = async () => {
+    const text = $('pe-json').value, l = lintConfig(text, await currentPort());
+    if (l.err) return setMsg($('pe-msg'), l.err, 'err');
     const r = await checkConfig(text);
-    const out = (r.stdout + r.stderr).trim();
-    setMsg($('cfg-msg'), (r.errno === 0 ? '✔ sing-box check 通过' : '✘ 校验失败\n' + out) + (l.warns.length ? '\n⚠ ' + l.warns.join('\n⚠ ') : ''),
+    setMsg($('pe-msg'), (r.errno === 0 ? '✔ sing-box check 通过' : '✘ 校验失败\n' + (r.stdout + r.stderr).trim()) + (l.warns.length ? '\n⚠ ' + l.warns.join('\n⚠ ') : ''),
       r.errno !== 0 ? 'err' : (l.warns.length ? 'warn' : 'ok'));
   };
-  $('btn-cfg-save').onclick = async () => {
-    const msg = $('cfg-msg');
-    const text = $('cfg-text').value, port = await currentPort();
-    const l = lintConfig(text, port);
-    if (l.err) return setMsg(msg, l.err, 'err');
+  $('btn-pe-save').onclick = async () => {
+    const msg = $('pe-msg');
+    const name = $('pe-name').value.trim();
+    if (!name) return setMsg(msg, '请填写名称', 'err');
+    const port = await currentPort();
+    let text, node = null, warns = [];
+    if (edit.kind === 'node') {
+      const f = readNodeForm();
+      if (f.err) return setMsg(msg, f.err, 'err');
+      node = f.node;
+      text = JSON.stringify(buildNodeConfig(node, port), null, 2) + '\n';
+    } else {
+      text = $('pe-json').value;
+      const l = lintConfig(text, port);
+      if (l.err) return setMsg(msg, l.err, 'err');
+      warns = l.warns;
+      if (!text.endsWith('\n')) text += '\n';
+    }
+    setMsg(msg, '校验中…');
     const r = await checkConfig(text);
     if (r.errno !== 0) return setMsg(msg, '✘ 校验失败，未保存\n' + (r.stdout + r.stderr).trim(), 'err');
+    const id = edit.id || newId();
     try {
-      await writeFile(CFG, text.endsWith('\n') ? text : text + '\n');
-      const st = parseKV((await sh(`${PROXY} status`)).stdout);
-      let extra = '';
-      if (st.running === '1') {
-        const rr = await sh(`${PROXY} restart 2>&1`);
-        extra = '\n已重启：' + (rr.stdout + rr.stderr).trim();
-      }
-      setMsg(msg, '✔ 已保存' + extra + (l.warns.length ? '\n⚠ ' + l.warns.join('\n⚠ ') : ''), l.warns.length ? 'warn' : 'ok');
-      toast('配置已保存');
-    } catch (e) { setMsg(msg, '保存失败: ' + e.message, 'err'); }
+      await writeFile(profFile(id), text);
+      const entry = { id, name, kind: edit.kind, updated: Math.floor(Date.now() / 1000) };
+      if (node) entry.node = node;
+      const i = profiles.findIndex((p) => p.id === id);
+      if (i >= 0) profiles[i] = entry; else profiles.push(entry);
+      await saveIndex();
+    } catch (e) { return setMsg(msg, '保存失败: ' + e.message, 'err'); }
+    delete testResults[id];
+    let extra = '';
+    if (!findProfile(activeId)) {
+      const sr = await sh(`${PROXY} switch ${id} 2>&1`);
+      activeId = parseKV(await readFile(SETTINGS)).ACTIVE_PROFILE || '';
+      extra = sr.errno === 0 ? '\n已设为当前代理。' : '\n设为当前代理失败：' + (sr.stdout + sr.stderr).trim();
+    } else if (id === activeId && lastStatus.running === '1') {
+      const rr = await sh(`${PROXY} restart 2>&1`);
+      extra = '\n正在使用，已重启：' + (rr.stdout + rr.stderr).trim();
+    }
+    edit = null;
+    showEditor(false);
+    await refreshStatus();
+    renderProfiles();
+    setMsg($('px-msg'), `✔ 已保存「${name}」` + extra + (warns.length ? '\n⚠ ' + warns.join('\n⚠ ') : ''), warns.length ? 'warn' : 'ok');
+    toast('已保存');
   };
-  $('btn-tpl').onclick = async () => {
-    const host = $('tp-host').value.trim(), port = parseInt($('tp-port').value, 10);
-    if (!host || !(port > 0 && port < 65536)) return setMsg($('cfg-msg'), '请填写上游代理地址和端口', 'err');
-    const up = { type: 'http', tag: 'upstream', server: host, server_port: port };
-    if ($('tp-user').value) up.username = $('tp-user').value;
-    if ($('tp-pass').value) up.password = $('tp-pass').value;
-    const cfg = {
-      log: { level: $('tp-level').value, timestamp: true },
-      inbounds: [{ type: 'redirect', tag: 'redirect-in', listen: '127.0.0.1', listen_port: +(await currentPort()) }],
-      outbounds: [up],
-      route: { rules: [{ action: 'sniff' }, { network: 'udp', action: 'reject' }], final: 'upstream' },
-    };
-    $('cfg-text').value = JSON.stringify(cfg, null, 2) + '\n';
-    setMsg($('cfg-msg'), '模板已填入编辑框，确认后点「校验并保存」。', 'warn');
+
+  $('btn-px-import').onclick = () => {
+    const text = $('px-import').value.trim(), msg = $('px-import-msg');
+    if (!text) return setMsg(msg, '先粘贴链接或 JSON', 'err');
+    if (text.startsWith('{')) {
+      try { JSON.parse(text); } catch (e) { return setMsg(msg, 'JSON 语法错误: ' + e.message, 'err'); }
+      setMsg(msg, '');
+      return openEditor(null, { name: '导入的配置', kind: 'raw', json: text });
+    }
+    const link = parseLink(text);
+    if (!link) return setMsg(msg, '无法识别。支持 http://、socks5:// 链接或 sing-box JSON。', 'err');
+    setMsg(msg, '');
+    $('px-import').value = '';
+    openEditor(null, { name: link.name || `${link.node.server}:${link.node.port}`, kind: 'node', node: link.node });
   };
+
+  // Port changed on the apps page: regenerate the "node" profiles, report the raw ones.
+  async function applyPortChange(port) {
+    const raw = [];
+    for (const p of profiles) {
+      if (p.kind === 'node' && p.node) await writeFile(profFile(p.id), JSON.stringify(buildNodeConfig(p.node, port), null, 2) + '\n');
+      else if (p.kind === 'raw' && lintConfig(await readFile(profFile(p.id)), port).warns?.length !== 0) raw.push(p.name);
+    }
+    return raw;
+  }
 
   // ---------- logs ----------
   async function loadLog() {
@@ -440,7 +741,7 @@
   $('btn-log-clear').onclick = async () => { await sh(`: > '${LOG}'`); loadLog(); };
   setInterval(() => { if (currentTab === 'logs' && $('log-auto').checked && !document.hidden) loadLog(); }, 2000);
 
-  refreshStatus();
+  loadProfiles().then(refreshStatus);
 })();
 </script>
 </body>

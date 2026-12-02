@@ -1,6 +1,9 @@
 #!/system/bin/sh
 # App Proxy control script.
-# Usage: proxy.sh start|stop|restart|boot|status|check <file>|uids|rules
+# Usage: proxy.sh start|stop|restart|boot|status|switch <id>|test <id>|check <file>|uids|rules|migrate
+#
+# Proxy profiles: each one is a complete sing-box config at profiles/<id>.json; the WebUI keeps
+# their names/metadata in profiles.json. Only the profile named by ACTIVE_PROFILE runs.
 #
 # Traffic of the target apps' UIDs is redirected (iptables nat REDIRECT) to the
 # sing-box "redirect" inbound on 127.0.0.1:$REDIR_PORT. sing-box runs as root
@@ -10,7 +13,10 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 MODDIR=$(dirname "$SCRIPT_DIR")
 DATA=/data/adb/app_proxy
 BIN=$MODDIR/bin/sing-box
-CFG=$DATA/config.json
+LEGACY_CFG=$DATA/config.json
+PROFILES=$DATA/profiles
+PROFILES_IDX=$DATA/profiles.json
+CFG=
 SETTINGS=$DATA/settings.conf
 RUN=$DATA/run
 LOG=$RUN/sing-box.log
@@ -42,18 +48,60 @@ detach_cgroup() {
 }
 
 load_settings() {
-  ENABLED=0; PACKAGES=""; REDIR_PORT=7893; BYPASS_LAN=1; BLOCK_QUIC=1; BLOCK_IPV6=1
+  ENABLED=0; PACKAGES=""; REDIR_PORT=7893; BYPASS_LAN=1; BLOCK_QUIC=1; BLOCK_IPV6=1; ACTIVE_PROFILE=""
   [ -f "$SETTINGS" ] && . "$SETTINGS"
   case "$REDIR_PORT" in ''|*[!0-9]*) die "invalid REDIR_PORT: $REDIR_PORT";; esac
+  valid_id "$ACTIVE_PROFILE" || ACTIVE_PROFILE=""
 }
 
-set_enabled() {
+set_setting() { # $1=key $2=value (value must not contain '/', '&' or newlines)
   [ -f "$SETTINGS" ] || return
-  if grep -q '^ENABLED=' "$SETTINGS"; then
-    sed -i "s/^ENABLED=.*/ENABLED=$1/" "$SETTINGS"
+  if grep -q "^$1=" "$SETTINGS"; then
+    sed -i "s/^$1=.*/$1=$2/" "$SETTINGS"
   else
-    echo "ENABLED=$1" >> "$SETTINGS"
+    echo "$1=$2" >> "$SETTINGS"
   fi
+}
+set_enabled() { set_setting ENABLED "$1"; }
+
+# Profile ids are used in file paths and shell commands: allow only [a-z0-9_], 1-64 chars.
+valid_id() {
+  case "$1" in ''|*[!a-z0-9_]*) return 1 ;; esac
+  [ ${#1} -le 64 ]
+}
+
+profile_file() { echo "$PROFILES/$1.json"; }
+
+# Sets CFG to the config of the active profile (or the pre-profiles config.json).
+resolve_cfg() {
+  if [ -n "$ACTIVE_PROFILE" ]; then
+    CFG=$(profile_file "$ACTIVE_PROFILE")
+    [ -f "$CFG" ] && return 0
+    echo "[app_proxy] ERROR: active profile '$ACTIVE_PROFILE' not found: $CFG" >&2
+  elif [ -f "$LEGACY_CFG" ]; then
+    CFG=$LEGACY_CFG; return 0
+  else
+    echo "[app_proxy] ERROR: no proxy profile selected (add one in the WebUI first)" >&2
+  fi
+  return 1
+}
+
+# One-time move from the single config.json to profiles/. Safe to run repeatedly.
+do_migrate() {
+  [ -d "$PROFILES" ] && return 0
+  mkdir -p "$PROFILES" || return 1
+  chmod 700 "$PROFILES"
+  if [ -f "$LEGACY_CFG" ]; then
+    mv -f "$LEGACY_CFG" "$PROFILES/default.json"
+    now=$(date +%s)
+    printf '{"version":1,"profiles":[{"id":"default","name":"默认配置","kind":"raw","updated":%s}]}\n' "$now" > "$PROFILES_IDX"
+    set_setting ACTIVE_PROFILE default
+    log "migrated config.json to profile 'default'"
+  elif [ ! -f "$PROFILES_IDX" ]; then
+    echo '{"version":1,"profiles":[]}' > "$PROFILES_IDX"
+  fi
+  chmod 600 "$PROFILES_IDX" "$PROFILES"/*.json 2>/dev/null
+  return 0
 }
 
 # PACKAGES entries: "com.example.app" (all users' UIDs) or "uid:12345"
@@ -178,8 +226,8 @@ do_start() {
   load_settings
   mkdir -p "$RUN"
   [ -x "$BIN" ] || die "sing-box binary not found: $BIN"
-  [ -f "$CFG" ] || die "config not found: $CFG (write it in the WebUI first)"
-  "$BIN" check -c "$CFG" || die "sing-box config check failed"
+  resolve_cfg || exit 1
+  "$BIN" check -c "$CFG" || die "sing-box config check failed ($CFG)"
   uids=$(resolve_uids)
   [ -n "$uids" ] || die "no target UID resolved from PACKAGES='$PACKAGES'"
 
@@ -194,7 +242,50 @@ do_start() {
   echo "$uids" > "$UIDF"
   set_enabled 1
   nohup sh "$SCRIPT_DIR/proxy.sh" watchdog < /dev/null >> "$WDLOG" 2>&1 &
-  log "started, pid=$(cat "$PIDF"), uids=$(echo $uids)"
+  log "started, profile=${ACTIVE_PROFILE:-config.json}, pid=$(cat "$PIDF"), uids=$(echo $uids)"
+}
+
+# Make <id> the active profile; restarts the proxy if it is running.
+do_switch() {
+  id=$1
+  valid_id "$id" || die "invalid profile id: $id"
+  f=$(profile_file "$id")
+  [ -f "$f" ] || die "profile not found: $f"
+  [ -x "$BIN" ] || die "sing-box binary not found: $BIN"
+  "$BIN" check -c "$f" || die "sing-box config check failed ($f)"
+  load_settings
+  set_setting ACTIVE_PROFILE "$id"
+  if [ "$ENABLED" = "1" ] || pid_alive; then
+    log "switched to profile '$id', restarting"
+    do_start
+  else
+    log "switched to profile '$id'"
+  fi
+}
+
+# Fetch a URL through the profile's default outbound. Prints ok=1|0, ms=<elapsed>, err=<text>.
+# This runs a separate, short-lived sing-box that does not start the inbounds, so it works
+# while the proxy is running.
+do_test() {
+  id=$1
+  valid_id "$id" || die "invalid profile id: $id"
+  f=$(profile_file "$id")
+  [ -f "$f" ] || die "profile not found: $f"
+  url=${2:-http://connect.rom.miui.com/generate_204}   # reachable from mainland China too
+  mkdir -p "$RUN/test"
+  t0=$(date +%s.%N)
+  out=$(timeout 10 "$BIN" tools fetch -c "$f" -D "$RUN/test" --disable-color "$url" 2>&1 >/dev/null)
+  rc=$?
+  t1=$(date +%s.%N)
+  # mksh arithmetic is 32-bit: let awk (doubles) do the subtraction
+  ms=$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%d", (b - a) * 1000 }')
+  if [ $rc -eq 0 ]; then
+    echo "ok=1"; echo "ms=$ms"
+  else
+    [ $rc -eq 124 ] && out="timeout after 10s"
+    echo "ok=0"; echo "ms=$ms"
+    echo "err=$(echo "$out" | grep -iE 'error|fatal|timeout' | tail -n 1 | sed -E 's/^.*(ERROR|FATAL)[^ ]* *//; s/^Get "[^"]*": //')"
+  fi
 }
 
 # Restarts sing-box if it dies while the proxy is enabled. If it keeps dying, removes the
@@ -210,6 +301,7 @@ do_watchdog() {
     [ "$ENABLED" = "1" ] || exit 0
     if pid_alive; then fails=0; continue; fi
     fails=$((fails + 1))
+    resolve_cfg || fails=99   # profile gone: nothing to restart
     log "$(date '+%F %T') sing-box is not running, restart attempt $fails"
     if [ $fails -gt 5 ]; then
       log "$(date '+%F %T') giving up: removing iptables rules so target apps keep their network"
@@ -228,6 +320,7 @@ do_status() {
   if $IPT -t nat -S $CH_NAT >/dev/null 2>&1; then echo "rules=1"; else echo "rules=0"; fi
   if watchdog_alive; then echo "watchdog=1"; else echo "watchdog=0"; fi
   echo "enabled=$ENABLED"
+  echo "profile=$ACTIVE_PROFILE"
   echo "port=$REDIR_PORT"
   echo "packages=$PACKAGES"
   echo "uids=$( [ -f "$UIDF" ] && echo $(cat "$UIDF"))"
@@ -245,11 +338,15 @@ case "$1" in
   boot)
     # The proxy never starts on boot: every reboot leaves it disabled until started by hand.
     # Clear the state left over from before the reboot (iptables rules are already gone).
+    do_migrate
     set_enabled 0
     rm -f "$PIDF" "$UIDF" "$WDPID"
     log "boot: proxy disabled, start it from the WebUI or the Action button" ;;
   status) do_status ;;
   watchdog) do_watchdog ;;
+  switch) [ -n "$2" ] || die "usage: $0 switch <id>"; do_switch "$2" ;;
+  test) [ -n "$2" ] || die "usage: $0 test <id> [url]"; do_test "$2" "$3" ;;
+  migrate) do_migrate ;;
   check)
     [ -n "$2" ] || die "usage: $0 check <file>"
     "$BIN" check -c "$2" && echo "config ok" ;;
@@ -259,5 +356,5 @@ case "$1" in
     echo "== nat $CH_NAT =="; $IPT -t nat -nvxL $CH_NAT 2>&1
     echo "== filter $CH_FLT =="; $IPT -t filter -nvxL $CH_FLT 2>&1
     echo "== ip6 filter $CH_FLT6 =="; $IP6T -t filter -nvxL $CH_FLT6 2>&1 ;;
-  *) echo "usage: $0 start|stop|restart|boot|status|check <file>|uids|rules|watchdog"; exit 1 ;;
+  *) echo "usage: $0 start|stop|restart|boot|status|switch <id>|test <id> [url]|check <file>|uids|rules|migrate|watchdog"; exit 1 ;;
 esac

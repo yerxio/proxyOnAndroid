@@ -21,8 +21,11 @@ REDIR_PORT=7893
 BYPASS_LAN=1
 BLOCK_QUIC=1
 BLOCK_IPV6=1
+ACTIVE_PROFILE=
 EOF
 fi
+# Move a single config.json from older versions into profiles/ (no-op once done).
+sh "$MODPATH/scripts/proxy.sh" migrate 2>&1 | while read -r l; do ui_print "- $l"; done
 chmod 700 "$DATA"
 ui_print "- Data dir: $DATA (kept across module updates)"
-ui_print "- Open the WebUI to pick apps and write config.json"
+ui_print "- Open the WebUI to pick apps and add a proxy"
