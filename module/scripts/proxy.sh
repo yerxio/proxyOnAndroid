@@ -336,12 +336,17 @@ case "$1" in
   stop) load_settings; do_stop; set_enabled 0; log "stopped" ;;
   restart) do_start ;;
   boot)
-    # The proxy never starts on boot: every reboot leaves it disabled until started by hand.
-    # Clear the state left over from before the reboot (iptables rules are already gone).
+    # Restore the state from before the reboot: start again if the proxy was on (ENABLED=1,
+    # set by start, cleared by stop). Leftover pid files are stale; iptables rules are gone.
     do_migrate
-    set_enabled 0
     rm -f "$PIDF" "$UIDF" "$WDPID"
-    log "boot: proxy disabled, start it from the WebUI or the Action button" ;;
+    load_settings
+    if [ "$ENABLED" = "1" ]; then
+      log "$(date '+%F %T') boot: proxy was on before reboot, starting"
+      do_start
+    else
+      log "$(date '+%F %T') boot: proxy was off before reboot, not starting"
+    fi ;;
   status) do_status ;;
   watchdog) do_watchdog ;;
   switch) [ -n "$2" ] || die "usage: $0 switch <id>"; do_switch "$2" ;;

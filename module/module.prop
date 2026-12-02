@@ -1,6 +1,6 @@
 id=app_proxy
 name=App Proxy
-version=v0.2.0
-versionCode=5
+version=v0.2.1
+versionCode=6
 author=yerxio
 description=Per-app transparent HTTP/SOCKS5 proxy (iptables + sing-box), no VPN. Multiple proxy profiles, configured in WebUI.
